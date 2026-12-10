@@ -1,7 +1,6 @@
-"""Call the MCP tools with a real MCP client, the way Claude does.
+"""Call the three MCP tools through a real MCP client.
 
   python -m eval.mcp_client general_key_5Hj4cY7bD2
-  python -m eval.mcp_client finance_key_3Rt8wK1zN6 --mode legacy
 """
 
 import argparse
@@ -27,9 +26,12 @@ def show(title: str, result) -> None:
     print(f"\n## {title}{'  [isError]' if result.is_error else ''}\n{text}")
 
 
-async def main(key: str, url: str, mode: str) -> None:
+URL = "http://localhost:8080/mcp"
+
+
+async def main(key: str) -> None:
     http = httpx2.AsyncClient(headers={"X-API-Key": key}, timeout=60)
-    async with Client(streamable_http_client(url, http_client=http), mode=mode) as client:
+    async with Client(streamable_http_client(URL, http_client=http)) as client:
         tools = await client.list_tools()
         print("Tools:", ", ".join(t.name for t in tools.tools))
         sources = await client.call_tool("list_sources", {})
@@ -47,7 +49,4 @@ async def main(key: str, url: str, mode: str) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("key")
-    parser.add_argument("--url", default="http://localhost:8080/mcp")
-    parser.add_argument("--mode", default="auto", help="auto or legacy (handshake-era protocol)")
-    args = parser.parse_args()
-    asyncio.run(main(args.key, args.url, args.mode))
+    asyncio.run(main(parser.parse_args().key))

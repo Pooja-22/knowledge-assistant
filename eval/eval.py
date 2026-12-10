@@ -24,6 +24,7 @@ from app.retrieval import KnowledgeBase
 from eval.questions import ANSWERABLE, HB, HR_ONLY_LEAKS, Q42_ALLOWED_CITE, REFUSALS
 
 OUT = Path(__file__).parent
+BASE_URL = "http://localhost:8080"
 ENV = dotenv_values(Path(__file__).parents[1] / ".env")
 REVOKED = ENV.get("REVOKED_KEYS", "").split(",")[0].strip()
 KEYS = {}
@@ -249,9 +250,7 @@ def write_report(retrieval, answers, attacks):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--base-url", default=os.getenv("BASE_URL", "http://localhost:8080"))
     parser.add_argument("--retrieval-only", action="store_true")
-    parser.add_argument("--audit-log", default="logs/audit.jsonl")
     args = parser.parse_args()
 
     cache = os.getenv("MODEL_CACHE", ".models")
@@ -261,8 +260,8 @@ def main():
     retrieval["subsection_chunks"] = len([s for s in load_sections("data") if s.doc_id == HB])
     answers, attacks = [], []
     if not args.retrieval_only:
-        answers = answer_eval(args.base_url)
-        attacks = attack_eval(args.base_url) + [audit_check(Path(args.audit_log))]
+        answers = answer_eval(BASE_URL)
+        attacks = attack_eval(BASE_URL) + [audit_check(Path("logs/audit.jsonl"))]
     write_report(retrieval, answers, attacks)
     (OUT / "results.json").write_text(json.dumps({"retrieval": retrieval, "answers": answers, "attacks": attacks}, indent=2))
     print((OUT / "report.md").read_text())

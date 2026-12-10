@@ -1,6 +1,5 @@
 .venv
 .models
-.claude
 logs
 .env
 .git
