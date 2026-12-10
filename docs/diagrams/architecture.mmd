@@ -2,7 +2,7 @@ flowchart LR
     subgraph clients["Callers · X-API-Key"]
         UI["Web UI<br/>browser at /"]
         APP["Company apps<br/>POST /ask"]
-        MCPC["Claude / any MCP client<br/>/mcp"]
+        MCPC["MCP clients<br/>/mcp"]
     end
 
     subgraph container["Docker container · FastAPI on :8080"]

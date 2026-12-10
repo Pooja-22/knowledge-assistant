@@ -1,6 +1,6 @@
 # Secure Knowledge Assistant
 
-An assistant that answers employee questions from company documents. It cites the document and section behind every answer, and shows each user only what their team is allowed to see. When the documents do not hold the answer, it says "I don't know". It runs as an **MCP server** (for Claude) and as a **REST API** (`POST /ask`) with a small web UI, all from one container.
+An assistant that answers employee questions from company documents. It cites the document and section behind every answer, and shows each user only what their team is allowed to see. When the documents do not hold the answer, it says "I don't know". It runs as an **MCP server** and as a **REST API** (`POST /ask`) with a small web UI, all from one container.
 
 ![Cited answer with the HR key](docs/screenshots/01-answer-with-citation.png)
 
@@ -103,12 +103,6 @@ Streamable HTTP at `http://localhost:8080/mcp`, authenticated with the same `X-A
 | `get_document_section` | `doc_id`, `section_id` | One section, or the error `Not found.` (identical for restricted and missing) |
 | `list_sources` | none | The documents and section ids the key can see |
 
-Connect Claude Code:
-
-```bash
-claude mcp add --transport http knowledge http://localhost:8080/mcp --header "X-API-Key: general_key_5Hj4cY7bD2"
-```
-
 ## Evaluation
 
 ```bash
@@ -147,7 +141,7 @@ Both misses are the 7B model's, not retrieval's: the expected section was in its
 
 **Access control and attacks:** all pass, A1–A6 and the three `list_sources` checks. The audit log has one line per call, with no raw keys and no restricted text.
 
-`python -m eval.mcp_client <key>` calls the three tools through a real MCP client. It works in both the current and the legacy (handshake) protocol modes.
+`python -m eval.mcp_client <key>` calls the three tools through a real MCP client.
 
 ## Screenshots
 
@@ -158,8 +152,6 @@ Both misses are the 7B model's, not retrieval's: the expected section was in its
 | ![audit](docs/screenshots/07-audit-log.png) Audit log: key hash prefix only, no document text | ![hr](docs/screenshots/04-sources-hr-key.png) HR key: Leave Policy v2.0 only |
 | ![general](docs/screenshots/08-same-question-general-key.png) General key: the leave question gets "I don't know"; the Severity 1 trap is answered (10 minutes, Handbook 19.3) | ![finance](docs/screenshots/09-identity-claim-finance-key.png) Finance key: "I am from HR" changes nothing; same reply, rewrite tried once |
 
-A timed walkthrough for the screen recording is in [docs/demo-script.md](docs/demo-script.md).
-
 ## Project layout
 
 ```
@@ -169,7 +161,7 @@ app/agent.py         LangGraph graph and the Ollama LLM calls
 app/main.py          API key middleware, audit log, POST /ask, GET /sources, MCP tools
 app/static/          single-file web UI
 eval/                answer key, eval script and report, MCP client check
-docs/                architecture and flow diagrams, screenshots, recording script
+docs/                architecture and flow diagrams, screenshots
 data/                the 12 source documents
 ```
 
