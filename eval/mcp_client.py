@@ -16,10 +16,15 @@ from mcp.client.streamable_http import streamable_http_client
 def show(title: str, result) -> None:
     text = result.content[0].text if result.content else ""
     try:
-        text = json.dumps(json.loads(text), indent=2)
+        data = json.loads(text)
+        # Shorten long section text so the output stays readable; every other field is shown in full.
+        for item in [data, *data.get("results", [])] if isinstance(data, dict) else []:
+            if len(item.get("text", "")) > 110:
+                item["text"] = item["text"][:110] + "…"
+        text = json.dumps(data, indent=2, ensure_ascii=False)
     except ValueError:
         pass
-    print(f"\n## {title}{'  [isError]' if result.is_error else ''}\n{text[:900]}")
+    print(f"\n## {title}{'  [isError]' if result.is_error else ''}\n{text}")
 
 
 async def main(key: str, url: str, mode: str) -> None:
