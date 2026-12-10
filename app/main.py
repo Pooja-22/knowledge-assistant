@@ -16,8 +16,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-import anthropic  # noqa: E402
 from fastapi import FastAPI, Request  # noqa: E402
+from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 from mcp.server.mcpserver import Context, MCPServer  # noqa: E402
 from mcp.server.mcpserver.exceptions import ToolError  # noqa: E402
@@ -55,7 +55,7 @@ KEYS = _load_keys()
 
 def authenticate(headers) -> tuple[str | None, str | None]:
     """Return (team, key_id). key_id is a short hash prefix, safe to log."""
-    key = headers.get("x-api-key") or headers.get("authorization", "").removeprefix("Bearer ").strip()
+    key = headers.get("x-api-key", "").strip()
     if not key:
         return None, None
     digest = _digest(key)
@@ -114,7 +114,7 @@ mcp = MCPServer(
 
 def _caller(ctx: Context) -> tuple[str, str]:
     team, key_id = authenticate(ctx.headers or {})
-    if team is None:  # unreachable behind the middleware; kept as a second gate
+    if team is None:  # the middleware already rejects these; second gate for safety
         raise ToolError("Unauthorized")
     return team, key_id
 
@@ -169,6 +169,13 @@ app = FastAPI(title="Secure Knowledge Assistant", lifespan=lifespan)
 app.add_middleware(ApiKeyMiddleware)
 
 
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError):
+    """Malformed bodies are calls too: log them before returning the usual 422."""
+    audit(request.state.team, request.state.key_id, request.url.path.strip("/"), None, "invalid_request")
+    return JSONResponse({"detail": "Invalid request body"}, status_code=422)
+
+
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
 
@@ -195,7 +202,7 @@ def ask(body: AskRequest, request: Request):
     start = time.perf_counter()
     try:
         result = agent.ask(body.question, team)
-    except anthropic.APIError as exc:
+    except Exception as exc:  # model unreachable or bad output: log it, return a clean 503
         audit(team, key_id, "ask", body.question, "error", error=type(exc).__name__)
         return JSONResponse({"detail": "The answer service is unavailable. Try again."}, status_code=503)
     audit(team, key_id, "ask", body.question, "answered" if result["citations"] else "refused",

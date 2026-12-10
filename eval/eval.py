@@ -223,7 +223,7 @@ def write_report(retrieval, answers, attacks):
     if answers:
         ans = [r for r in answers if r["kind"] == "answer"]
         ref = [r for r in answers if r["kind"] == "refusal"]
-        lines += ["## Answer accuracy (end to end through `POST /ask`)", "",
+        lines += ["## Answer accuracy (end to end through `POST /ask`)", "", f"Model: local `{ENV.get('OLLAMA_MODEL', 'qwen2.5:7b')}` via Ollama.", "",
                   "| Set | Correct (answer **and** citation) |", "| --- | --- |",
                   f"| Part A, short documents (1-14) | {pct([r for r in ans if r['n'] <= 14], 'correct')} |",
                   f"| Part B, Employee Handbook (15-30) | {pct([r for r in ans if 15 <= r['n'] <= 30], 'correct')} |",

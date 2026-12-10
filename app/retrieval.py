@@ -5,7 +5,6 @@ document outside the caller's team does not exist for that caller.
 """
 
 import hashlib
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,8 +14,8 @@ from fastembed.rerank.cross_encoder import TextCrossEncoder
 
 from app.ingest import Section, load_sections
 
-EMBED_MODEL = os.getenv("EMBED_MODEL", "BAAI/bge-base-en-v1.5")
-RERANK_MODEL = os.getenv("RERANK_MODEL", "Xenova/ms-marco-MiniLM-L-12-v2")
+EMBED_MODEL = "BAAI/bge-base-en-v1.5"
+RERANK_MODEL = "Xenova/ms-marco-MiniLM-L-12-v2"
 CANDIDATES = 30          # dense candidates passed to the reranker
 REFERENCE_PENALTY = 2.0  # rerank-logit demotion for glossary/FAQ/appendix sections
 RELEVANCE_THRESHOLD = 1.0  # below this a hit is treated as "nothing relevant" (tuned in eval)

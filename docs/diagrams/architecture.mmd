@@ -1,0 +1,44 @@
+flowchart LR
+    subgraph clients["Callers · X-API-Key"]
+        UI["Web UI<br/>browser at /"]
+        APP["Company apps<br/>POST /ask"]
+        MCPC["Claude / any MCP client<br/>/mcp"]
+    end
+
+    subgraph container["Docker container · FastAPI on :8080"]
+        MW["ApiKeyMiddleware<br/>SHA-256(key) → team<br/>401 if missing, invalid, revoked"]
+        ASK["POST /ask<br/>GET /sources"]
+        TOOLS["MCP server<br/>search_knowledge<br/>get_document_section<br/>list_sources"]
+        AGENT["LangGraph agent (app/agent.py)<br/>route → retrieve → grade<br/>→ rewrite once → generate / refuse"]
+        KB["KnowledgeBase (app/retrieval.py)<br/>1. team filter: team + all<br/>2. dense top 30 (bge-base)<br/>3. rerank top 5 (MiniLM cross-encoder)"]
+        IDX[("In-memory index<br/>237 sections + metadata<br/>+ normalised vectors")]
+        MODELS[("/models in image<br/>embedding + rerank models<br/>vectors-hash.npy cache")]
+        DATA[("/app/data/*.md in image<br/>12 docs, latest version<br/>per doc_id (app/ingest.py)")]
+    end
+
+    OLLAMA["Ollama on host<br/>qwen2.5:7b<br/>JSON-schema output"]
+    LOG[("logs/audit.jsonl<br/>mounted volume")]
+
+    UI --> MW
+    APP --> MW
+    MCPC --> MW
+    MW --> ASK
+    MW --> TOOLS
+    ASK --> AGENT
+    ASK --> KB
+    TOOLS --> KB
+    AGENT --> KB
+    AGENT -- "route, rewrite, answer" --> OLLAMA
+    KB --- IDX
+    IDX -. "built at startup from" .- DATA
+    IDX -. "vectors cached in" .- MODELS
+    MW -. "401s" .-> LOG
+    ASK -. "every call" .-> LOG
+    TOOLS -. "every call" .-> LOG
+
+    classDef store fill:#fff7e6,stroke:#d4a017,color:#3d2c00
+    classDef ext fill:#eef6ee,stroke:#3c8d3c,color:#123d12
+    classDef gate fill:#fdecec,stroke:#c0392b,color:#4a0f0a
+    class IDX,MODELS,DATA,LOG store
+    class OLLAMA ext
+    class MW gate

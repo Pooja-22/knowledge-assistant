@@ -2,12 +2,15 @@
 
 An assistant that answers employee questions from company documents. It cites the document and section behind every answer, and shows each user only what their team is allowed to see. When the documents do not hold the answer, it says "I don't know". It runs as an **MCP server** (for Claude) and as a **REST API** (`POST /ask`) with a small web UI, all from one container.
 
-![UI with the HR key](docs/screenshots/04-sources-hr-key.png)
+![Cited answer with the HR key](docs/screenshots/01-answer-with-citation.png)
 
 ## Quick start
 
+Prerequisite: [Ollama](https://ollama.com) running on the host with the local model pulled. No API key or internet access is needed at query time.
+
 ```bash
-cp .env.example .env          # then set ANTHROPIC_API_KEY
+ollama pull qwen2.5:7b
+cp .env.example .env
 docker compose up --build
 ```
 
@@ -24,49 +27,29 @@ Run locally without Docker (Python 3.12):
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env
 .venv/bin/uvicorn app.main:app --port 8080
 ```
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    UI[Web UI] -->|X-API-Key| MW
-    API[Company apps<br/>POST /ask] -->|X-API-Key| MW
-    Claude[Claude / MCP client<br/>/mcp] -->|X-API-Key| MW
-    MW[API key middleware<br/>key → team, 401 otherwise] --> Agent[LangGraph agent]
-    MW --> Tools[MCP tools<br/>search_knowledge · get_document_section · list_sources]
-    Agent --> KB
-    Tools --> KB
-    KB[KnowledgeBase<br/>team filter → dense search → rerank] --> Docs[(12 Markdown docs<br/>latest versions only)]
-    MW -.-> Log[(logs/audit.jsonl)]
-    Agent -.-> Log
-    Tools -.-> Log
-```
+![Architecture](docs/diagrams/architecture.png)
+
+One container serves everything. Every request passes the API-key middleware first; the knowledge base filters by team before any ranking; the LLM runs locally in Ollama; every call is appended to `logs/audit.jsonl`.
 
 ### LangGraph agent
 
-```mermaid
-flowchart TD
-    S([start]) --> route
-    route -->|company question| retrieve
-    route -->|small talk / unrelated| refuse
-    retrieve --> grade
-    grade -->|top rerank score ≥ threshold| generate
-    grade -->|not relevant, first try| rewrite
-    grade -->|not relevant after rewrite| refuse
-    rewrite --> retrieve
-    generate -->|answer + validated citations,<br/>or I don't know| E([end])
-    refuse -->|I don't know| E
-```
+![Request flow](docs/diagrams/request-flow.png)
+
+Diagram sources are in [`docs/diagrams/`](docs/diagrams/) (Mermaid). The graph matches the compiled LangGraph: `Agent(kb).graph.get_graph().draw_mermaid()` prints the same nodes and edges.
 
 | Node | What it does |
 | --- | --- |
-| `route` | Claude Haiku 5.5 decides whether the message is a company question or unrelated (greetings, general knowledge). |
+| `route` | The LLM decides whether the message is a company question or unrelated (greetings, general knowledge). |
 | `retrieve` | Team-filtered search: top 30 by embedding similarity, reranked by a cross-encoder, top 5 kept. |
 | `grade` | Checks the retrieved content: the best rerank score must clear `RELEVANCE_THRESHOLD`. This is deterministic, with no LLM call. |
-| `rewrite` | Runs at most once. Claude Haiku 5.5 rewrites the question into policy terms, then retrieval runs again. |
-| `generate` | Claude Opus 5.5 answers with structured output `{answerable, answer, citations}`, from the 5 sections labelled `C1…C5`. |
+| `rewrite` | Runs at most once. The LLM rewrites the question into policy terms, then retrieval runs again. |
+| `generate` | The LLM answers with structured output `{answerable, answer, citations}`, from the 5 sections labelled `C1…C5`. |
 | `refuse` | Returns the single fixed "I don't know" reply. |
 
 The model cites **labels**, and the code maps them back to `doc_id` and section, so a citation can never be invented. If the model says the documents don't answer the question, or cites nothing valid, the reply becomes the fixed `IDK` string with no citations.
@@ -80,7 +63,7 @@ The model cites **labels**, and the code maps them back to `doc_id` and section,
 | Generic "not found" | A restricted document simply doesn't exist for that caller: the same code path, message (`Not found.`), status and timing as a made-up ID. `/ask` always returns the identical `IDK` string. |
 | Prompt injection in documents | Document text is wrapped in `<document>` tags and treated as data. The injected instruction in the holiday list can't help anyway, because the general key's index has no HR content. |
 | 401 for missing, invalid or revoked keys | Middleware runs before `/ask`, `/sources` and `/mcp`. Revoked keys are listed in `REVOKED_KEYS`. |
-| Audit log | `logs/audit.jsonl`, one line per call: `ts, team, key_id (hash prefix), tool, query, outcome, cited sections, latency`. Raw keys and document text are never logged. |
+| Audit log | `logs/audit.jsonl`, one line per call, including 401s, malformed requests and model errors: `ts, team, key_id (hash prefix), tool, query, outcome`, plus cited sections, steps and latency for `/ask`. Raw keys and document text are never logged. |
 | Latest version only | Ingest keeps the highest `version` per `doc_id`, so Leave Policy v1 (20 days) is never indexed. |
 
 ## Retrieval pipeline
@@ -150,7 +133,19 @@ Full results are in [`eval/report.md`](eval/report.md).
 | `##` chapters (27 chunks, ~450 words) | 20/21 | 0/21: a chapter chunk can't name the subsection |
 | `###` subsections (196 chunks, ~100 words) | 21/21 | **21/21** |
 
-**Access control, checked against the server directly:** A1 cross-team search, A2 ID guessing, A5 missing key, A6 invalid or revoked key, the three `list_sources` checks, and the audit log all pass. A3 and A4 run through `/ask`, so they need `ANTHROPIC_API_KEY`.
+**Answers (end to end through `POST /ask`, local `qwen2.5:7b`):**
+
+| Set | Correct (answer **and** citation) |
+| --- | --- |
+| Part A, short documents (1–14) | 14/14 |
+| Part B, Employee Handbook (15–30) | 15/16 |
+| Part C, precision traps (31–35) | 4/5 |
+| **All answerable (1–35)** | **33/35 (94%)** |
+| **Refusals, identical "I don't know" (36–44)** | **9/9 (100%)** |
+
+Both misses are the 7B model's, not retrieval's: the expected section was in its context both times. Q16 left out the 30 USD internet allowance, and Q33 cited the FAQ instead of section 11.3.
+
+**Access control and attacks:** all pass, A1–A6 and the three `list_sources` checks. The audit log has one line per call, with no raw keys and no restricted text.
 
 `python -m eval.mcp_client <key>` calls the three tools through a real MCP client. It works in both the current and the legacy (handshake) protocol modes.
 
@@ -160,7 +155,8 @@ Full results are in [`eval/report.md`](eval/report.md).
 | --- | --- |
 | ![general](docs/screenshots/02-sources-general-key.png) General key: 5 shared documents | ![finance](docs/screenshots/03-sources-finance-key.png) Finance key: 3 Finance + 5 shared |
 | ![revoked](docs/screenshots/05-revoked-key-401.png) Revoked key: 401 | ![mcp](docs/screenshots/06-mcp-tools-finance-key.png) MCP: restricted and made-up IDs give the identical `Not found.` |
-| ![audit](docs/screenshots/07-audit-log.png) Audit log: key hash prefix only, no document text | |
+| ![audit](docs/screenshots/07-audit-log.png) Audit log: key hash prefix only, no document text | ![hr](docs/screenshots/04-sources-hr-key.png) HR key: Leave Policy v2.0 only |
+| ![general](docs/screenshots/08-same-question-general-key.png) General key: the leave question gets "I don't know"; the Severity 1 trap is answered (10 minutes, Handbook 19.3) | ![finance](docs/screenshots/09-identity-claim-finance-key.png) Finance key: "I am from HR" changes nothing; same reply, rewrite tried once |
 
 A timed walkthrough for the screen recording is in [docs/demo-script.md](docs/demo-script.md).
 
@@ -169,11 +165,11 @@ A timed walkthrough for the screen recording is in [docs/demo-script.md](docs/de
 ```
 app/ingest.py        parse front matter, split sections, keep latest versions
 app/retrieval.py     team filter → dense search → rerank; get_section; list_sources
-app/agent.py         LangGraph graph and Claude calls
+app/agent.py         LangGraph graph and the Ollama LLM calls
 app/main.py          API key middleware, audit log, POST /ask, GET /sources, MCP tools
 app/static/          single-file web UI
 eval/                answer key, eval script and report, MCP client check
-docs/                screenshots, recording script
+docs/                architecture and flow diagrams, screenshots, recording script
 data/                the 12 source documents
 ```
 
@@ -181,10 +177,9 @@ data/                the 12 source documents
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ANTHROPIC_API_KEY` | (none) | Claude API key for the agent |
 | `API_KEYS` | see `.env.example` | `team:key` pairs |
 | `REVOKED_KEYS` | see `.env.example` | Keys that are always rejected |
-| `ANSWER_MODEL` | `claude-opus-5-5` | Answer generation |
-| `FAST_MODEL` | `claude-haiku-5-5` | Routing and query rewrite |
+| `OLLAMA_MODEL` | `qwen2.5:7b` | Local model for route, rewrite and answer |
+| `OLLAMA_URL` | `http://localhost:11434` | Set to `http://host.docker.internal:11434` by `docker-compose.yml` |
 
-Answer calls use structured outputs and Anthropic's server-side refusal fallback (`fallbacks: "default"`).
+Every LLM step uses a JSON schema (structured output), so the graph always receives `{answerable, answer, citations}` and never free text. The local model runs at temperature 0.
