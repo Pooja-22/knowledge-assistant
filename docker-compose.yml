@@ -4,5 +4,9 @@ services:
     ports:
       - "8080:8080"
     env_file: .env
+    environment:
+      OLLAMA_URL: http://host.docker.internal:11434  # Ollama running on the host
+    extra_hosts:
+      - "host.docker.internal:host-gateway"          # makes the host name work on Linux too
     volumes:
       - ./logs:/app/logs

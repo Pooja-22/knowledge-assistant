@@ -1,18 +1,21 @@
-"""LangGraph agent: route -> retrieve -> grade -> (rewrite once) -> generate | refuse."""
+"""LangGraph agent: route -> retrieve -> grade -> (rewrite once) -> generate | refuse.
+
+Every LLM step runs on a local Ollama model and returns JSON that matches a Pydantic schema.
+"""
 
 import operator
 import os
 from typing import Annotated, Literal, TypedDict
 
-import anthropic
+import httpx
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
 from app.retrieval import RELEVANCE_THRESHOLD, Hit, KnowledgeBase
 
 IDK = "I don't know. I couldn't find this in the documents available to you."
-ANSWER_MODEL = os.getenv("ANSWER_MODEL", "claude-opus-5-5")
-FAST_MODEL = os.getenv("FAST_MODEL", "claude-haiku-5-5")
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
 
 ROUTE_PROMPT = """Classify an employee's message to a company knowledge assistant.
 Return "search" for any question that company documents could answer (policies, HR, finance,
@@ -83,25 +86,24 @@ def _context(hits: list[Hit]) -> str:
 class Agent:
     def __init__(self, kb: KnowledgeBase):
         self.kb = kb
-        self.client = anthropic.Anthropic()
         self.graph = self._build()
 
-    def _llm(self, model: str, system: str, prompt: str, schema: type[BaseModel]):
-        """Structured call; returns None if the model declines."""
-        extra = {} if model.startswith("claude-haiku") else {
-            "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
-        response = self.client.beta.messages.parse(
-            model=model, max_tokens=4000, system=system,
-            messages=[{"role": "user", "content": prompt}],
-            output_format=schema, output_config={"effort": "low"}, **extra,
-        )
-        return None if response.stop_reason == "refusal" else response.parsed_output
+    @staticmethod
+    def _llm(system: str, prompt: str, schema: type[BaseModel]):
+        """One structured call: Ollama constrains the output to the schema's JSON."""
+        response = httpx.post(f"{OLLAMA_URL}/api/chat", timeout=180, json={
+            "model": OLLAMA_MODEL, "stream": False, "format": schema.model_json_schema(),
+            "options": {"temperature": 0},
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+        })
+        response.raise_for_status()
+        return schema.model_validate_json(response.json()["message"]["content"])
 
     # Nodes
     def route(self, state: State) -> State:
-        result = self._llm(FAST_MODEL, ROUTE_PROMPT, state["question"], Route)
+        result = self._llm(ROUTE_PROMPT, state["question"], Route)
         return {"query": state["question"], "rewritten": False,
-                "relevant": result is not None and result.route == "search", "steps": ["route"]}
+                "relevant": result.route == "search", "steps": ["route"]}
 
     def retrieve(self, state: State) -> State:
         return {"hits": self.kb.search(state["query"], state["team"]), "steps": ["retrieve"]}
@@ -111,18 +113,18 @@ class Agent:
         return {"relevant": bool(hits) and hits[0].score >= RELEVANCE_THRESHOLD, "steps": ["grade"]}
 
     def rewrite(self, state: State) -> State:
-        result = self._llm(FAST_MODEL, REWRITE_PROMPT, state["question"], Rewrite)
-        return {"query": result.query if result else state["question"], "rewritten": True,
+        result = self._llm(REWRITE_PROMPT, state["question"], Rewrite)
+        return {"query": result.query or state["question"], "rewritten": True,
                 "steps": ["rewrite"]}
 
     def generate(self, state: State) -> State:
         hits = state["hits"]
         prompt = f"{_context(hits)}\n\nQuestion: {state['question']}"
-        result = self._llm(ANSWER_MODEL, ANSWER_PROMPT, prompt, Answer)
+        result = self._llm(ANSWER_PROMPT, prompt, Answer)
         labels = {f"C{i}": h for i, h in enumerate(hits, 1)}
         # Only labels that match a retrieved chunk count, so a citation can never be invented.
-        cited = list(dict.fromkeys(c for c in (result.citations if result else []) if c in labels))
-        if not result or not result.answerable or not cited:
+        cited = list(dict.fromkeys(c for c in result.citations if c in labels))
+        if not result.answerable or not cited:
             return {"answer": IDK, "citations": [], "steps": ["generate"]}
         return {"answer": result.answer.strip(), "citations": [_citation(labels[c]) for c in cited],
                 "steps": ["generate"]}

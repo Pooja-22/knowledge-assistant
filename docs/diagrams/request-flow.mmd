@@ -1,0 +1,28 @@
+flowchart TD
+    A(["Client sends question + X-API-Key"]) --> B{"Key known<br/>and not revoked?"}
+    B -- no --> U["401 Invalid or missing API key"]
+    B -- yes --> C["team = the key's team<br/>(never read from the question)"]
+    C --> R["<b>route</b> · LLM<br/>company question or small talk?"]
+    R -- "small talk / unrelated" --> F
+    R -- "company question" --> RT["<b>retrieve</b><br/>1. hide sections outside team + all<br/>2. dense search, top 30<br/>3. cross-encoder rerank<br/>4. glossary/FAQ −2 → keep top 5"]
+    RT --> G{"<b>grade</b><br/>best rerank score ≥ 1.0?"}
+    G -- "no, first time" --> RW["<b>rewrite</b> · LLM<br/>question → policy search terms<br/>(once only)"]
+    RW --> RT
+    G -- "no, after rewrite" --> F
+    G -- yes --> GEN["<b>generate</b> · LLM<br/>reads sections labelled C1…C5<br/>returns JSON: answerable, answer, citations"]
+    GEN --> V{"answerable and cites<br/>at least one real label?"}
+    V -- no --> F["<b>refuse</b><br/>fixed reply: I don't know. I couldn't find<br/>this in the documents available to you."]
+    V -- yes --> OK["Answer + citations<br/>labels mapped back to doc_id, section,<br/>version, date, section text"]
+    OK --> L
+    F --> L
+    U --> L
+    L[("audit.jsonl line<br/>ts · team · key hash prefix · tool<br/>query · outcome · cited · steps · latency")] --> Z(["JSON response"])
+
+    classDef llm fill:#eef2ff,stroke:#4f46e5,color:#1e1b4b
+    classDef stop fill:#fff4e5,stroke:#d97706,color:#451a03
+    classDef bad fill:#fdecec,stroke:#c0392b,color:#4a0f0a
+    classDef good fill:#ecfdf3,stroke:#16a34a,color:#052e16
+    class R,RW,GEN llm
+    class F stop
+    class U bad
+    class OK good
